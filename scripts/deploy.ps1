@@ -4,8 +4,8 @@
 # local secrets can't be swept in by accident. The .env is copied separately
 # and kept with 600 permissions.
 #
-#   pwsh -File scripts/deploy.ps1
-#   pwsh -File scripts/deploy.ps1 -RemoteHost 1.2.3.4 -RemoteDir /opt/reminders
+#   .\scripts\deploy.ps1
+#   .\scripts\deploy.ps1 -RemoteHost 1.2.3.4 -RemoteDir /opt/reminders
 
 param(
     [string]$RemoteHost = "31.77.222.106",
@@ -18,18 +18,19 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $target = "$RemoteUser@$RemoteHost"
 $archive = Join-Path $env:TEMP "reminders-deploy.tar.gz"
+$sshOptions = @("-i", $KeyPath, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
 
 function Invoke-Remote {
     param([string]$Command)
-    & ssh -i $KeyPath -o BatchMode=yes -o StrictHostKeyChecking=accept-new $target $Command
+    & ssh @sshOptions $target $Command
     if ($LASTEXITCODE -ne 0) { throw "ssh failed: $Command" }
 }
 
 if (-not (Test-Path (Join-Path $repoRoot ".env"))) {
-    throw "нет .env рядом с репозиторием — сначала заполни BOT_TOKEN"
+    throw "missing .env next to the repo: fill in BOT_TOKEN first"
 }
 if (-not (Test-Path $KeyPath)) {
-    throw "нет ключа $KeyPath"
+    throw "missing ssh key: $KeyPath"
 }
 
 $dirty = & git -C $repoRoot status --porcelain
@@ -43,13 +44,13 @@ if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
 
 $listing = & tar -tzf $archive
 if ($listing -match '(^|/)\.env$') {
-    throw "archive contains .env — refusing to deploy"
+    throw "archive contains .env, refusing to deploy"
 }
 
-Write-Host "uploading to $target:$RemoteDir"
-& scp -i $KeyPath -o BatchMode=yes -o StrictHostKeyChecking=accept-new $archive "${target}:/tmp/reminders-deploy.tar.gz"
+Write-Host "uploading to $target : $RemoteDir"
+& scp @sshOptions $archive "${target}:/tmp/reminders-deploy.tar.gz"
 if ($LASTEXITCODE -ne 0) { throw "scp archive failed" }
-& scp -i $KeyPath -o BatchMode=yes -o StrictHostKeyChecking=accept-new (Join-Path $repoRoot ".env") "${target}:/tmp/reminders.env"
+& scp @sshOptions (Join-Path $repoRoot ".env") "${target}:/tmp/reminders.env"
 if ($LASTEXITCODE -ne 0) { throw "scp .env failed" }
 
 Write-Host "extracting and restarting..."

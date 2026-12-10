@@ -65,7 +65,7 @@ docker run --rm -v "$PWD:/app" -w /app reminders-dev ruff check .
 ## Деплой
 
 ```powershell
-pwsh -File scripts/deploy.ps1
+.\scripts\deploy.ps1
 ```
 
 Скрипт собирает архив из последнего коммита (`git archive`), заливает по ssh, распаковывает в `/opt/reminders`, обновляет `.env` с правами 600 и перезапускает compose. После старта ждёт статус `healthy` и печатает последние строки логов.
