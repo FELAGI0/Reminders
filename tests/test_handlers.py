@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from app import texts
 from tests.conftest import callback_update, message_update
 
@@ -136,6 +139,105 @@ async def test_allowlist_blocks_strangers(settings, db, session, bot) -> None:
     await dispatcher.feed_update(bot, message_update("проверить логи в 18:30", user_id=2))
     assert session.sent_texts == [texts.ACCESS_DENIED]
     assert await db.user_reminder_count(2) == 0
+
+
+async def test_repeat_menu_opens(dispatcher, bot, db, session) -> None:
+    await dispatcher.feed_update(bot, message_update("проверить логи завтра в 10:00"))
+    reminder = (await db.user_reminders(1))[0]
+
+    await dispatcher.feed_update(bot, callback_update(f"rep:{reminder.id}"))
+
+    assert "Повтор" in session.edited_texts[-1]
+    assert "без повтора" in session.edited_texts[-1]
+    markup = session.calls("editMessageText")[-1].reply_markup
+    labels = [button.text for row in markup.inline_keyboard for button in row]
+    assert {"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"}.issubset(labels)
+    assert "Не повторять" in labels
+    assert "Готово" in labels
+
+
+async def test_repeat_toggle_day(dispatcher, bot, db, session) -> None:
+    await dispatcher.feed_update(bot, message_update("проверить логи завтра в 10:00"))
+    reminder = (await db.user_reminders(1))[0]
+    weekday = datetime.fromtimestamp(reminder.next_run_at, ZoneInfo("Europe/Moscow")).weekday()
+
+    await dispatcher.feed_update(bot, callback_update(f"repd:{reminder.id}:{weekday}"))
+    updated = await db.get_reminder(reminder.id)
+    assert updated is not None
+    assert updated.recurrence is not None
+    assert updated.recurrence.days == (weekday,)
+    assert updated.next_run_at == reminder.next_run_at
+    markup = session.calls("editMessageText")[-1].reply_markup
+    labels = [button.text for row in markup.inline_keyboard for button in row]
+    assert f"{['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'][weekday]} ✓" in labels
+
+    await dispatcher.feed_update(bot, callback_update(f"repd:{reminder.id}:{weekday}"))
+    cleared = await db.get_reminder(reminder.id)
+    assert cleared is not None
+    assert cleared.recurrence is None
+
+
+async def test_repeat_toggle_moves_to_matching_day(dispatcher, bot, db, session) -> None:
+    await dispatcher.feed_update(bot, message_update("проверить логи завтра в 10:00"))
+    reminder = (await db.user_reminders(1))[0]
+    scheduled = datetime.fromtimestamp(reminder.next_run_at, ZoneInfo("Europe/Moscow"))
+    other_day = (scheduled.weekday() + 2) % 7
+
+    await dispatcher.feed_update(bot, callback_update(f"repd:{reminder.id}:{other_day}"))
+    updated = await db.get_reminder(reminder.id)
+    assert updated is not None and updated.recurrence is not None
+    assert updated.recurrence.days == (other_day,)
+    moved = datetime.fromtimestamp(updated.next_run_at, ZoneInfo("Europe/Moscow"))
+    assert moved.weekday() == other_day
+    assert (moved.hour, moved.minute) == (scheduled.hour, scheduled.minute)
+    assert updated.next_run_at > reminder.next_run_at
+
+
+async def test_repeat_presets(dispatcher, bot, db, session) -> None:
+    await dispatcher.feed_update(bot, message_update("проверить логи завтра в 10:00"))
+    reminder = (await db.user_reminders(1))[0]
+
+    await dispatcher.feed_update(bot, callback_update(f"repw:{reminder.id}"))
+    weekdays = await db.get_reminder(reminder.id)
+    assert weekdays is not None and weekdays.recurrence is not None
+    assert weekdays.recurrence.days == (0, 1, 2, 3, 4)
+
+    await dispatcher.feed_update(bot, callback_update(f"repe:{reminder.id}"))
+    weekend = await db.get_reminder(reminder.id)
+    assert weekend is not None and weekend.recurrence is not None
+    assert weekend.recurrence.days == (5, 6)
+
+    await dispatcher.feed_update(bot, callback_update(f"repa:{reminder.id}"))
+    daily = await db.get_reminder(reminder.id)
+    assert daily is not None and daily.recurrence is not None
+    assert daily.recurrence.kind == "daily"
+
+    await dispatcher.feed_update(bot, callback_update(f"repn:{reminder.id}"))
+    cleared = await db.get_reminder(reminder.id)
+    assert cleared is not None and cleared.recurrence is None
+
+
+async def test_repeat_keeps_clock_time(dispatcher, bot, db, session) -> None:
+    await dispatcher.feed_update(bot, message_update("выпить воды в 21:15"))
+    reminder = (await db.user_reminders(1))[0]
+
+    await dispatcher.feed_update(bot, callback_update(f"repa:{reminder.id}"))
+    updated = await db.get_reminder(reminder.id)
+    assert updated is not None and updated.recurrence is not None
+    assert (updated.recurrence.hour, updated.recurrence.minute) == (21, 15)
+
+
+async def test_repeat_done_returns_to_card(dispatcher, bot, db, session) -> None:
+    await dispatcher.feed_update(bot, message_update("проверить логи завтра в 10:00"))
+    reminder = (await db.user_reminders(1))[0]
+    await dispatcher.feed_update(bot, callback_update(f"repa:{reminder.id}"))
+
+    await dispatcher.feed_update(bot, callback_update(f"repq:{reminder.id}"))
+    assert "Сохранено" in session.edited_texts[-1]
+    assert "каждый день" in session.edited_texts[-1]
+    markup = session.calls("editMessageText")[-1].reply_markup
+    labels = [button.text for row in markup.inline_keyboard for button in row]
+    assert "Повтор" in labels
 
 
 async def test_database_is_per_user(dispatcher, bot, db, session) -> None:

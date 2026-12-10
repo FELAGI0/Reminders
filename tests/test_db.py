@@ -4,7 +4,7 @@ import time
 
 import pytest
 from app.db import ACTIVE, DONE, FAILED, Database
-from app.parser import Recurrence
+from app.parser import Recurrence, make_recurrence, repeat_days
 
 
 @pytest.fixture
@@ -95,6 +95,38 @@ async def test_fail_retries_then_gives_up(db: Database) -> None:
     reminder = await db.get_reminder(reminder_id)
     assert reminder is not None
     assert reminder.status == FAILED
+
+
+async def test_set_recurrence_roundtrip(db: Database) -> None:
+    reminder_id = await db.add_reminder(user_id=1, chat_id=10, text="раз", next_run_at=1000)
+
+    await db.set_recurrence(reminder_id, Recurrence(kind="weekly", days=(1, 3), hour=8, minute=45))
+    reminder = await db.get_reminder(reminder_id)
+    assert reminder is not None and reminder.recurrence is not None
+    assert reminder.recurrence.days == (1, 3)
+    assert (reminder.recurrence.hour, reminder.recurrence.minute) == (8, 45)
+
+    await db.set_recurrence(reminder_id, Recurrence(kind="daily", hour=8, minute=45))
+    reminder = await db.get_reminder(reminder_id)
+    assert reminder is not None and reminder.recurrence is not None
+    assert reminder.recurrence.kind == "daily"
+
+    await db.set_recurrence(reminder_id, None)
+    reminder = await db.get_reminder(reminder_id)
+    assert reminder is not None
+    assert reminder.recurrence is None
+    assert reminder.next_run_at == 1000
+
+
+async def test_make_recurrence_normalizes_days() -> None:
+    assert make_recurrence((), 9, 0) is None
+    daily = make_recurrence(range(7), 9, 0)
+    assert daily is not None and daily.kind == "daily"
+    weekdays = make_recurrence((4, 0, 2, 1, 3), 9, 0)
+    assert weekdays is not None and weekdays.days == (0, 1, 2, 3, 4)
+    assert weekdays.describe() == "по будням"
+    assert repeat_days(None) == ()
+    assert repeat_days(daily) == (0, 1, 2, 3, 4, 5, 6)
 
 
 async def test_purge_old_keeps_active(db: Database) -> None:

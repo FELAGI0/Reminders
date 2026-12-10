@@ -8,6 +8,7 @@ no external NLP dependency, easy to extend with one more phrase.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from typing import Literal
@@ -200,9 +201,9 @@ class Recurrence:
         raise ValueError("recurrence has no reachable day")
 
     def describe(self) -> str:
-        if self.kind == "daily":
+        days = repeat_days(self)
+        if len(days) == 7:
             return "каждый день"
-        days = tuple(sorted(set(self.days)))
         if days == _WEEKDAYS:
             return "по будням"
         if days == (5, 6):
@@ -212,6 +213,27 @@ class Recurrence:
             prefix = "каждую" if day in _WEEKDAY_FEMININE else "каждый"
             return f"{prefix} {_WEEKDAY_ACCUSATIVE[day]}"
         return "по " + ", ".join(_WEEKDAY_SHORT[day] for day in days)
+
+
+ALL_WEEKDAYS = (0, 1, 2, 3, 4, 5, 6)
+
+
+def repeat_days(recurrence: Recurrence | None) -> tuple[int, ...]:
+    """Days a reminder actually repeats on; empty tuple means no repeat."""
+    if recurrence is None:
+        return ()
+    if recurrence.kind == "daily":
+        return ALL_WEEKDAYS
+    return tuple(sorted(set(recurrence.days)))
+
+
+def make_recurrence(days: Iterable[int], hour: int, minute: int) -> Recurrence | None:
+    unique = tuple(sorted({day for day in days if 0 <= day <= 6}))
+    if not unique:
+        return None
+    if len(unique) == 7:
+        return Recurrence(kind="daily", days=(), hour=hour, minute=minute)
+    return Recurrence(kind="weekly", days=unique, hour=hour, minute=minute)
 
 
 @dataclass(frozen=True, slots=True)
@@ -527,10 +549,13 @@ def parse(raw: str, now: datetime) -> Parsed | None:
 
 
 __all__ = [
+    "ALL_WEEKDAYS",
     "DEFAULT_HOUR",
     "Parsed",
     "Recurrence",
     "clean_text",
+    "make_recurrence",
     "normalize",
     "parse",
+    "repeat_days",
 ]

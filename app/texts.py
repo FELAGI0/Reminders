@@ -32,7 +32,8 @@ HELP = (
     "через 10 минут · через 2 часа · через полчаса · через 3 дня\n\n"
     "<b>Повторы</b>\n"
     "каждый день в 8:00 · по будням в 10:00\n"
-    "каждую пятницу в 19:00 · по выходным в 11:00\n\n"
+    "каждую пятницу в 19:00 · по выходным в 11:00\n"
+    "Или кнопка «Повтор» под напоминанием: там отмечаешь дни недели вручную.\n\n"
     "Без времени ставлю 09:00, без дня — ближайший подходящий момент."
 )
 
@@ -83,10 +84,10 @@ def repeat_label(reminder: Reminder) -> str | None:
     return f"{recurrence.describe()} в {recurrence.hour:02d}:{recurrence.minute:02d}"
 
 
-def render_created(reminder: Reminder, now: datetime) -> str:
+def render_created(reminder: Reminder, now: datetime, title: str = "Записал") -> str:
     when = datetime.fromtimestamp(reminder.next_run_at, now.tzinfo)
     lines = [
-        "<b>Записал</b>",
+        f"<b>{title}</b>",
         "",
         f"📌 {escape(reminder.text)}",
         f"🕒 {_capitalize(fmt_when(when, now))} · {describe_offset(when, now)}",
@@ -94,6 +95,25 @@ def render_created(reminder: Reminder, now: datetime) -> str:
     repeat = repeat_label(reminder)
     if repeat:
         lines.append(f"🔁 {repeat}")
+    return "\n".join(lines)
+
+
+def render_repeat_menu(reminder: Reminder, now: datetime) -> str:
+    when = datetime.fromtimestamp(reminder.next_run_at, now.tzinfo)
+    repeat = repeat_label(reminder)
+    lines = [
+        "<b>Повтор</b>",
+        "",
+        f"📌 {escape(reminder.text)}",
+        f"🕒 {_capitalize(fmt_when(when, now))}",
+        "",
+    ]
+    if repeat:
+        lines.append(f"Сейчас: {repeat}")
+        lines.append(f"Отметь дни — напоминание будет приходить в {fmt_clock(when)}.")
+    else:
+        lines.append("Сейчас: без повтора.")
+        lines.append(f"Отметь дни, чтобы повторять в {fmt_clock(when)}.")
     return "\n".join(lines)
 
 
@@ -123,7 +143,9 @@ def render_list(reminders: list[Reminder], now: datetime, total: int) -> str:
         when = datetime.fromtimestamp(reminder.next_run_at, now.tzinfo)
         if when.date() != current_day:
             current_day = when.date()
-            lines.append(f"\n<b>{_capitalize(fmt_date(when, now))}</b>")
+            if lines[-1] != "":
+                lines.append("")
+            lines.append(f"<b>{_capitalize(fmt_date(when, now))}</b>")
         marker = " 🔁" if reminder.repeat_kind else ""
         lines.append(f"• {fmt_clock(when)} — {escape(reminder.text)}{marker}")
     if total > len(reminders):

@@ -221,6 +221,22 @@ class Database:
         )
         await self.conn.commit()
 
+    async def set_recurrence(self, reminder_id: int, recurrence: Recurrence | None) -> None:
+        days = ",".join(str(day) for day in recurrence.days) if recurrence else None
+        await self.conn.execute(
+            "UPDATE reminders SET repeat_kind = ?, repeat_days = ?, repeat_hour = ?, "
+            "repeat_minute = ?, updated_at = ? WHERE id = ?",
+            (
+                recurrence.kind if recurrence else None,
+                days,
+                recurrence.hour if recurrence else None,
+                recurrence.minute if recurrence else None,
+                int(time.time()),
+                reminder_id,
+            ),
+        )
+        await self.conn.commit()
+
     async def complete(self, reminder_id: int) -> None:
         await self.conn.execute(
             "UPDATE reminders SET status = ?, locked_until = NULL, updated_at = ? WHERE id = ?",

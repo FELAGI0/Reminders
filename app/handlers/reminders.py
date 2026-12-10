@@ -13,10 +13,17 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from app import keyboards, texts
 from app.config import Settings
 from app.db import Database, Reminder
-from app.parser import parse
-from app.timeutil import fmt_when, get_zone, now_in, to_epoch
+from app.parser import make_recurrence, parse, repeat_days
+from app.timeutil import fmt_when, from_epoch, get_zone, now_in, to_epoch
 
 log = logging.getLogger(__name__)
+
+_PRESET_DAYS: dict[str, tuple[int, ...]] = {
+    "repw": (0, 1, 2, 3, 4),
+    "repe": (5, 6),
+    "repa": (0, 1, 2, 3, 4, 5, 6),
+    "repn": (),
+}
 
 
 async def _user_now(db: Database, settings: Settings, user_id: int) -> datetime:
@@ -149,6 +156,106 @@ async def cb_done(callback: CallbackQuery, db: Database, settings: Settings) -> 
     await _edit(callback, f"✅ <b>{texts.escape(reminder.text)}</b>\n\nВыполнено.")
 
 
+def _repeat_clock(reminder: Reminder, now: datetime) -> tuple[int, int]:
+    recurrence = reminder.recurrence
+    if recurrence is not None:
+        return recurrence.hour, recurrence.minute
+    scheduled = from_epoch(reminder.next_run_at, now.tzinfo)
+    return scheduled.hour, scheduled.minute
+
+
+async def _apply_repeat(
+    callback: CallbackQuery,
+    db: Database,
+    reminder_id: int,
+    reminder: Reminder,
+    days: tuple[int, ...],
+    now: datetime,
+) -> None:
+    hour, minute = _repeat_clock(reminder, now)
+    recurrence = make_recurrence(days, hour, minute)
+    await db.set_recurrence(reminder_id, recurrence)
+
+    if recurrence is not None:
+        scheduled = from_epoch(reminder.next_run_at, now.tzinfo)
+        if scheduled <= now or not recurrence.matches(scheduled.weekday()):
+            await db.reschedule(reminder_id, to_epoch(recurrence.next_after(now)))
+
+    fresh = await db.get_reminder(reminder_id)
+    if fresh is not None:
+        await _edit(
+            callback,
+            texts.render_repeat_menu(fresh, now),
+            keyboards.repeat_menu(fresh),
+        )
+
+
+async def cb_repeat_menu(callback: CallbackQuery, db: Database, settings: Settings) -> None:
+    resolved = await _resolve(callback, db)
+    if resolved is None or callback.from_user is None:
+        return
+    _reminder_id, reminder = resolved
+    now = await _user_now(db, settings, callback.from_user.id)
+    await _edit(
+        callback,
+        texts.render_repeat_menu(reminder, now),
+        keyboards.repeat_menu(reminder),
+    )
+    await callback.answer()
+
+
+async def cb_repeat_toggle(callback: CallbackQuery, db: Database, settings: Settings) -> None:
+    resolved = await _resolve(callback, db)
+    if resolved is None or callback.from_user is None:
+        return
+    reminder_id, reminder = resolved
+    parts = (callback.data or "").split(":")
+    if len(parts) < 3 or not parts[2].isdigit():
+        await callback.answer()
+        return
+
+    day = int(parts[2])
+    days = set(repeat_days(reminder.recurrence))
+    if day in days:
+        days.discard(day)
+    else:
+        days.add(day)
+
+    now = await _user_now(db, settings, callback.from_user.id)
+    await _apply_repeat(callback, db, reminder_id, reminder, tuple(sorted(days)), now)
+    await callback.answer()
+
+
+async def cb_repeat_preset(callback: CallbackQuery, db: Database, settings: Settings) -> None:
+    resolved = await _resolve(callback, db)
+    if resolved is None or callback.from_user is None:
+        return
+    reminder_id, reminder = resolved
+    prefix = (callback.data or "").split(":", 1)[0]
+    days = _PRESET_DAYS.get(prefix)
+    if days is None:
+        await callback.answer()
+        return
+
+    now = await _user_now(db, settings, callback.from_user.id)
+    await _apply_repeat(callback, db, reminder_id, reminder, days, now)
+    await callback.answer("Без повтора" if not days else "Повтор включён")
+
+
+async def cb_repeat_done(callback: CallbackQuery, db: Database, settings: Settings) -> None:
+    resolved = await _resolve(callback, db)
+    if resolved is None or callback.from_user is None:
+        return
+    reminder_id, reminder = resolved
+    now = await _user_now(db, settings, callback.from_user.id)
+    await _edit(
+        callback,
+        texts.render_created(reminder, now, title="Сохранено"),
+        keyboards.created(reminder_id),
+    )
+    await callback.answer()
+
+
 async def cb_delete(callback: CallbackQuery, db: Database) -> None:
     resolved = await _resolve(callback, db)
     if resolved is None:
@@ -181,6 +288,11 @@ def create_router() -> Router:
     router.message.register(on_text, F.text & ~F.text.startswith("/"))
     router.callback_query.register(cb_snooze, F.data.startswith("snooze:"))
     router.callback_query.register(cb_done, F.data.startswith("done:"))
+    router.callback_query.register(cb_repeat_menu, F.data.startswith("rep:"))
+    router.callback_query.register(cb_repeat_toggle, F.data.startswith("repd:"))
+    router.callback_query.register(cb_repeat_done, F.data.startswith("repq:"))
+    for prefix in _PRESET_DAYS:
+        router.callback_query.register(cb_repeat_preset, F.data.startswith(f"{prefix}:"))
     router.callback_query.register(cb_delete_from_list, F.data.startswith("dl:"))
     router.callback_query.register(cb_delete, F.data.startswith("del:"))
     return router
