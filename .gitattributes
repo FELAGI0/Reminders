@@ -1,0 +1,9 @@
+# Keep LF everywhere: the container and the server are Linux, and bash
+# scripts break with CRLF.
+* text=auto eol=lf
+
+*.sh text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+*.png binary
+*.jpg binary
